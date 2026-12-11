@@ -20,6 +20,10 @@ namespace AQRLiteHelper
 
         public int DownloadThreads = 8;
 
+        public bool ChooseLevelManually = true;
+
+        public bool ReuseDownloadedLevels = true;
+
         [NonSerialized]
         private string _directoryError = string.Empty;
 
@@ -81,6 +85,14 @@ namespace AQRLiteHelper
             GUILayout.Label(MultiThreadDownload && DownloadThreads > HighDownloadThreads
                 ? $"线程数超过 {HighDownloadThreads} 时可能被服务器限速，反而变慢。"
                 : "下载末段会自动拆分慢连接的剩余部分；服务器不支持分段下载或多次失败时，会改用单线程重新下载。");
+
+            GUILayout.Space(10f);
+            ChooseLevelManually = GUILayout.Toggle(ChooseLevelManually, " 多个谱面时手动选择");
+            GUILayout.Label("压缩包里有多个 .adofai 时在游戏中弹出选择窗口；关闭则自动打开推荐的谱面（level / main 优先，其次文件最大的）。");
+
+            GUILayout.Space(10f);
+            ReuseDownloadedLevels = GUILayout.Toggle(ReuseDownloadedLevels, " 优先使用本地已下载的谱面");
+            GUILayout.Label("再次打开同一关卡时，若服务器上的文件没有变化，直接从本地压缩包重新解压打开，不再重复下载；无法连接服务器时也会使用本地版本。");
         }
 
         public void OnSaveGUI(UnityModManager.ModEntry modEntry)

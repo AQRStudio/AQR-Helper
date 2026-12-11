@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using AQRLiteHelper.Bridge;
 
 namespace AQRLiteHelper.Overlay
 {
@@ -8,6 +10,7 @@ namespace AQRLiteHelper.Overlay
         Preparing,
         Downloading,
         Extracting,
+        Selecting,
         Opening,
         Opened,
         Error
@@ -36,6 +39,12 @@ namespace AQRLiteHelper.Overlay
         public string Message { get; private set; } = string.Empty;
         public string LevelPath { get; private set; } = string.Empty;
 
+        /// <summary>Files to choose from while <see cref="Phase"/> is <see cref="OverlayPhase.Selecting"/>, best guess first.</summary>
+        public IReadOnlyList<LevelCandidate> Candidates { get; private set; } = Array.Empty<LevelCandidate>();
+
+        /// <summary>The pending choice behind <see cref="Candidates"/>; the picker reports through it.</summary>
+        public LevelSelection? Selection { get; private set; }
+
         public static OverlaySnapshot Start(int version, string requestId, int levelId, string title)
         {
             return new OverlaySnapshot
@@ -60,7 +69,9 @@ namespace AQRLiteHelper.Overlay
             long? loaded = null,
             long? total = null,
             string? message = null,
-            string? levelPath = null)
+            string? levelPath = null,
+            IReadOnlyList<LevelCandidate>? candidates = null,
+            LevelSelection? selection = null)
         {
             var copy = (OverlaySnapshot)MemberwiseClone();
             copy.Version = Version + 1;
@@ -75,6 +86,8 @@ namespace AQRLiteHelper.Overlay
             copy.Total = total ?? Total;
             copy.Message = message ?? Message;
             copy.LevelPath = levelPath ?? LevelPath;
+            copy.Candidates = candidates ?? Candidates;
+            copy.Selection = selection ?? Selection;
             return copy;
         }
     }

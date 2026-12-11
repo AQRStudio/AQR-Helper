@@ -19,6 +19,13 @@ namespace AQRLiteHelper.Overlay
 
         private static DownloadOverlay? _instance;
 
+        /// <summary>
+        /// Whether the overlay (and so the level picker) exists. Without it a pending
+        /// selection could never finish and would keep the bridge busy. Read from the
+        /// bridge thread, so it is a plain reference check, not Unity's overloaded ==.
+        /// </summary>
+        public static bool IsInstalled => !ReferenceEquals(_instance, null);
+
         private OverlaySnapshot _snapshot = OverlaySnapshot.Empty;
         private int _seenVersion = -1;
         private string? _appliedTitle;
@@ -57,6 +64,7 @@ namespace AQRLiteHelper.Overlay
         private void Awake()
         {
             BuildUi();
+            BuildPicker();
             _group.alpha = 0f;
             _canvas.enabled = false;
         }
@@ -64,6 +72,7 @@ namespace AQRLiteHelper.Overlay
         private void OnDestroy()
         {
             DestroyUiResources();
+            DestroyPicker();
         }
 
         private void Update()
@@ -80,6 +89,7 @@ namespace AQRLiteHelper.Overlay
             }
 
             UpdateProgressBar();
+            UpdatePicker();
 
             var visible = _snapshot.Phase != OverlayPhase.Hidden && Time.unscaledTime < _hideAt;
             _group.alpha = Mathf.MoveTowards(_group.alpha, visible ? 1f : 0f, Time.unscaledDeltaTime * FadeSpeed);
@@ -115,6 +125,15 @@ namespace AQRLiteHelper.Overlay
             _seenVersion = snapshot.Version;
             ApplyTexts();
             ApplyGrades();
+
+            if (snapshot.Phase == OverlayPhase.Selecting && snapshot.Candidates.Count > 0)
+            {
+                ShowPicker(snapshot);
+            }
+            else
+            {
+                HidePicker();
+            }
         }
 
         private void SampleSpeed(long loaded, float now)
@@ -173,7 +192,8 @@ namespace AQRLiteHelper.Overlay
 
                     break;
                 case OverlayPhase.Extracting:
-                    _status.text = "正在解压谱面…";
+                    // Also says whether a local copy is being reused instead of downloaded.
+                    _status.text = string.IsNullOrEmpty(s.Message) ? "正在解压谱面…" : s.Message;
                     break;
                 case OverlayPhase.Opening:
                     _status.text = "正在打开编辑器…";
