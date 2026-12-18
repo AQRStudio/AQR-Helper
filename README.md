@@ -20,7 +20,7 @@
   - 压缩包里的中文文件名不会乱码；
   - 套了多层文件夹的压缩包也能正常解压，不会因为路径过长而失败。
 
-> 部分功能（多谱面选择、不重复下载）需要较新的版本。请以 [Releases](https://github.com/AQRStudio/AQR-Helper/releases) 页面的更新说明为准。
+> 多谱面选择、不重复下载需要 **v1.3.0** 或更高版本。各版本的更新内容见 [Releases](https://github.com/AQRStudio/AQR-Helper/releases)。
 
 ## 安装
 
