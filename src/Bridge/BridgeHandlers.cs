@@ -108,10 +108,12 @@ namespace AQRLiteHelper.Bridge
 
                 string archivePath;
                 string extractingMessage;
+                string betterZipMessage;
                 if (cached != null && (offline || (remote != null && remote.ETag == cached.ETag && remote.Size == cached.Size)))
                 {
                     archivePath = cached.ArchivePath;
                     extractingMessage = offline ? "无法检查更新，使用本地版本，正在解压…" : "本地已是最新版本，正在解压…";
+                    betterZipMessage = offline ? "离线缓存 · 正在使用 BetterZip 解压…" : "本地已是最新，正在使用 BetterZip 解压…";
                     Main.Mod?.Logger.Log($"关卡 {request.levelId} 使用本地已下载的文件{(offline ? "（无法检查更新）" : "（与服务器一致）")}：{archivePath}");
                     PublishProgress(requestId, request.levelId, "preparing", 0L, -1L,
                         offline ? "无法连接服务器检查更新，使用本地已下载的版本。" : "本地已是最新版本，跳过下载。");
@@ -157,6 +159,7 @@ namespace AQRLiteHelper.Bridge
 
                     archivePath = download.Path;
                     extractingMessage = "正在解压谱面…";
+                    betterZipMessage = "正在使用 BetterZip 解压…";
                     if (remote != null && !string.IsNullOrEmpty(remote.ETag) && new FileInfo(archivePath).Length == remote.Size)
                     {
                         DownloadCache.Record(directory, request.levelId, archivePath, remote);
@@ -165,14 +168,16 @@ namespace AQRLiteHelper.Bridge
 
                 DownloadOverlayState.Update(requestId, s => s.With(
                     phase: OverlayPhase.Extracting, loaded: 0L, total: -1L, message: extractingMessage));
-                var extractedPercentage = -1;
+                // Only BetterZip reports extraction progress. Keep the original text on fallback.
+                int? extractedPercentage = null;
                 var extracted = LevelArchiveExtractor.ExtractLevel(archivePath, (loaded, total) =>
                 {
                     var percentage = CalculatePercentage(loaded, total);
                     if (percentage != extractedPercentage)
                     {
                         extractedPercentage = percentage;
-                        DownloadOverlayState.Update(requestId, s => s.With(loaded: loaded, total: total));
+                        DownloadOverlayState.Update(requestId, s => s.With(
+                            loaded: loaded, total: total, message: betterZipMessage));
                     }
                 });
                 if (!extracted.Success)
