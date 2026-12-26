@@ -163,8 +163,18 @@ namespace AQRLiteHelper.Bridge
                     }
                 }
 
-                DownloadOverlayState.Update(requestId, s => s.With(phase: OverlayPhase.Extracting, message: extractingMessage));
-                var extracted = LevelArchiveExtractor.ExtractLevel(archivePath);
+                DownloadOverlayState.Update(requestId, s => s.With(
+                    phase: OverlayPhase.Extracting, loaded: 0L, total: -1L, message: extractingMessage));
+                var extractedPercentage = -1;
+                var extracted = LevelArchiveExtractor.ExtractLevel(archivePath, (loaded, total) =>
+                {
+                    var percentage = CalculatePercentage(loaded, total);
+                    if (percentage != extractedPercentage)
+                    {
+                        extractedPercentage = percentage;
+                        DownloadOverlayState.Update(requestId, s => s.With(loaded: loaded, total: total));
+                    }
+                });
                 if (!extracted.Success)
                 {
                     Main.Mod?.Logger.Error($"关卡 {request.levelId} 解包失败：{extracted.Message}");
