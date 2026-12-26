@@ -50,6 +50,7 @@ namespace AQRLiteHelper
 
         private static void OnUpdate(UnityModManager.ModEntry modEntry, float deltaTime)
         {
+            Settings.PollFolderPicker();
             _bridgeServer?.ProcessPending();
         }
 

@@ -27,6 +27,9 @@ namespace AQRLiteHelper
         [NonSerialized]
         private string _directoryError = string.Empty;
 
+        [NonSerialized]
+        private System.Threading.Tasks.Task<string?>? _folderPicker;
+
         public string EffectiveDownloadDirectory => string.IsNullOrWhiteSpace(DownloadDirectory)
             ? GetDefaultDownloadDirectory()
             : DownloadDirectory.Trim();
@@ -145,11 +148,61 @@ namespace AQRLiteHelper
 
         private void BrowseDownloadDirectory()
         {
-            var selected = FileBrowser.PickFolder(EffectiveDownloadDirectory, title: "选择谱面保存目录");
-            if (!string.IsNullOrWhiteSpace(selected))
+            if (_folderPicker != null) return;
+
+            const string title = "选择谱面保存目录";
+            try
             {
-                DownloadDirectory = selected;
-                TryPrepareDownloadDirectory(out _);
+                if (Application.platform == RuntimePlatform.WindowsPlayer || Application.platform == RuntimePlatform.WindowsEditor)
+                {
+                    _folderPicker = WindowsFolderPicker.PickAsync(EffectiveDownloadDirectory, title);
+                    return;
+                }
+
+                ApplySelection(FileBrowser.PickFolder(EffectiveDownloadDirectory, title: title));
+            }
+            catch (Exception ex)
+            {
+                ReportPickerError(ex);
+            }
+        }
+
+        internal void PollFolderPicker()
+        {
+            var picker = _folderPicker;
+            if (picker == null || !picker.IsCompleted) return;
+
+            _folderPicker = null;
+            try
+            {
+                ApplySelection(picker.GetAwaiter().GetResult());
+            }
+            catch (Exception ex)
+            {
+                ReportPickerError(ex);
+            }
+        }
+
+        private void ReportPickerError(Exception ex)
+        {
+            _directoryError = "无法打开文件夹选择窗口，请手动输入谱面保存目录。";
+            Main.Mod?.Logger.Warning($"{_directoryError} {ex}");
+        }
+
+        private void ApplySelection(string? selected)
+        {
+            if (string.IsNullOrWhiteSpace(selected)) return;
+            if (!Directory.Exists(selected))
+            {
+                _directoryError = "请选择有效的文件夹，保存目录未更改。";
+                return;
+            }
+
+            var previous = DownloadDirectory;
+            DownloadDirectory = selected;
+            if (!TryPrepareDownloadDirectory(out _))
+            {
+                DownloadDirectory = previous;
             }
         }
 
