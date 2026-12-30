@@ -27,6 +27,7 @@
 **准备**
 
 - 《冰与火之舞》，并已安装 [Unity Mod Manager](https://www.nexusmods.com/site/mods/21)（UMM，0.27.0 或更高版本）。
+- 想同时使用 MelonLoader Mod 的玩家，可以改用 [NeoUMM](https://github.com/modlist-org/NeoUMM)，见[下方说明](#和-melonloader-mod-一起使用)。
 - 目前主要在 Windows 上测试。
 
 **步骤**
@@ -38,6 +39,13 @@
 3. 启动游戏，按 `Ctrl + F10` 打开 Mod 管理器，确认 **AQRLiteHelper** 已启用。
 
 **更新**：下载新版本后按同样方式覆盖安装即可，设置和已下载的谱面都会保留。
+
+### 和 MelonLoader Mod 一起使用
+
+AQR Helper 是 UMM Mod，没有单独的 MelonLoader 版本。如果你想同时使用 MelonLoader Mod，可以用 [NeoUMM](https://github.com/modlist-org/NeoUMM) 代替 UMM，它能同时加载这两类 Mod。AQR Helper 的安装包和设置方法不变。
+
+- 已在 Windows、ADOFAI 3.4.2、NeoUMM 26.1.20 下测试，可以正常使用。
+- NeoUMM 是第三方项目，更新较频繁。AQR Helper 仍以原版 UMM 为主要支持环境；如果在 NeoUMM 下遇到问题，反馈时请注明 NeoUMM 的版本。
 
 ## 使用方法
 
