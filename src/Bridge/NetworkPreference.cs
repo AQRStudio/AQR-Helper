@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Net;
 using System.Net.Sockets;
 
@@ -8,8 +9,10 @@ namespace AQRLiteHelper.Bridge
     /// Mono's HttpWebRequest tries DNS addresses in order with no IPv6 fallback
     /// timeout. r2.adofaiaqr.cn and the Bunny CDN hosts publish unreachable IPv6
     /// records on some networks, so a request can sit on IPv6 until its timeout.
-    /// ServicePoint.BindIPEndPointDelegate returning null binds normally; for IPv6 we
-    /// reject the address, causing Mono's WebConnection to try the next (IPv4) one.
+    /// When the host has an IPv4 address, skip IPv6 so Mono tries IPv4 first; an
+    /// IPv6-only host is left untouched. ServicePoint.BindIPEndPointDelegate returning
+    /// null binds normally; rejecting IPv6 makes Mono's WebConnection try the next
+    /// (IPv4) address.
     /// </summary>
     internal static class NetworkPreference
     {
@@ -21,6 +24,8 @@ namespace AQRLiteHelper.Bridge
         };
 
         private static readonly BindIPEndPoint SkipIPv6 = SkipIPv6EndPoint;
+        private static readonly object CacheLock = new object();
+        private static readonly Dictionary<string, bool> HasIPv4Cache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
 
         public static void PreferIPv4(Uri? uri)
         {
@@ -40,15 +45,53 @@ namespace AQRLiteHelper.Bridge
             try
             {
                 var servicePoint = ServicePointManager.FindServicePoint(uri);
-                if (!ReferenceEquals(servicePoint.BindIPEndPointDelegate, SkipIPv6))
+                if (HasIPv4(uri.Host))
                 {
-                    servicePoint.BindIPEndPointDelegate = SkipIPv6;
+                    if (!ReferenceEquals(servicePoint.BindIPEndPointDelegate, SkipIPv6))
+                    {
+                        servicePoint.BindIPEndPointDelegate = SkipIPv6;
+                    }
+                }
+                else if (ReferenceEquals(servicePoint.BindIPEndPointDelegate, SkipIPv6))
+                {
+                    // IPv6-only environment: let Mono use the native address family.
+                    servicePoint.BindIPEndPointDelegate = null;
                 }
             }
             catch (Exception ex)
             {
                 Main.Mod?.Logger.Warning($"无法设置 IPv4 优先：{ex.Message}");
             }
+        }
+
+        private static bool HasIPv4(string host)
+        {
+            lock (CacheLock)
+            {
+                if (HasIPv4Cache.TryGetValue(host, out var cached))
+                {
+                    return cached;
+                }
+            }
+
+            bool result;
+            try
+            {
+                var addresses = Dns.GetHostAddresses(host);
+                result = Array.Exists(addresses, address => address.AddressFamily == AddressFamily.InterNetwork);
+            }
+            catch
+            {
+                // Let the normal resolver decide; do not cache a transient DNS failure.
+                return false;
+            }
+
+            lock (CacheLock)
+            {
+                HasIPv4Cache[host] = result;
+            }
+
+            return result;
         }
 
         private static IPEndPoint SkipIPv6EndPoint(ServicePoint servicePoint, IPEndPoint remoteEndPoint, int retryCount)
