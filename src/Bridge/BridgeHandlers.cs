@@ -92,8 +92,9 @@ namespace AQRLiteHelper.Bridge
                 // ETag and size); if the server cannot be reached, fall back to the local copy.
                 RemoteFileInfo? remote = null;
                 var offline = false;
-                var cached = Main.Settings.ReuseDownloadedLevels ? DownloadCache.Find(directory, request.levelId) : null;
-                if (Main.Settings.ReuseDownloadedLevels)
+                var reuse = Main.Settings.ReuseDownloadedLevels;
+                var cached = reuse ? DownloadCache.Find(directory, request.levelId) : null;
+                if (reuse)
                 {
                     try
                     {
@@ -124,7 +125,8 @@ namespace AQRLiteHelper.Bridge
                         request.downloadUrl,
                         directory,
                         fileName,
-                        Main.Settings.EffectiveDownloadConnections,
+                        // A failed cache probe must not trigger the same Range request again.
+                        reuse && remote == null ? 1 : Main.Settings.EffectiveDownloadConnections,
                         CancellationToken.None,
                         (loaded, total) =>
                         {
@@ -147,7 +149,7 @@ namespace AQRLiteHelper.Bridge
                                 loaded,
                                 total,
                                 "正在下载谱面。");
-                        }).ConfigureAwait(false);
+                        }, remote).ConfigureAwait(false);
                     if (!download.Success)
                     {
                         Main.Mod?.Logger.Error($"关卡 {request.levelId} 下载失败：{download.Message}");
