@@ -51,6 +51,7 @@ namespace AQRLiteHelper.Bridge
 
             var target = probe.RangeTarget;
             var totalBytes = probe.Size;
+            NetworkPreference.PreferIPv4(target);
             if (totalBytes < ChunkBytes)
             {
                 return false;

@@ -1,5 +1,5 @@
 using System;
-using UnityEngine;
+using Newtonsoft.Json;
 
 namespace AQRLiteHelper.Bridge
 {
@@ -15,7 +15,7 @@ namespace AQRLiteHelper.Bridge
 
             try
             {
-                request = JsonUtility.FromJson<OpenLevelRequest>(json);
+                request = JsonConvert.DeserializeObject<OpenLevelRequest>(json);
                 return request != null;
             }
             catch (Exception ex)
@@ -25,9 +25,12 @@ namespace AQRLiteHelper.Bridge
             }
         }
 
+        // Called from download worker threads as well as the bridge loop.
+        // Unity's JsonUtility.ToJson must only be called on the main thread and
+        // crashes the process when progress events are published from workers.
         public static string Serialize<T>(T value)
         {
-            return JsonUtility.ToJson(value);
+            return JsonConvert.SerializeObject(value);
         }
     }
 }

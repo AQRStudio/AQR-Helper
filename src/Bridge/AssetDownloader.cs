@@ -116,6 +116,7 @@ namespace AQRLiteHelper.Bridge
 
         internal static async Task<RemoteFileInfo?> ProbeAsync(HttpClient client, Uri uri, CancellationToken cancellationToken)
         {
+            NetworkPreference.PreferIPv4(uri);
             Main.Mod?.Logger.Log($"下载探测：{uri.Host}，等待文件服务器响应（10 秒）。");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(ProbeTimeout);
@@ -124,6 +125,7 @@ namespace AQRLiteHelper.Bridge
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
                 .ConfigureAwait(false);
             var target = response.RequestMessage?.RequestUri ?? uri;
+            NetworkPreference.PreferIPv4(target);
             Main.Mod?.Logger.Log($"下载探测：{target.Host} 返回 HTTP {(int)response.StatusCode}。");
             if (!response.IsSuccessStatusCode)
             {
@@ -145,6 +147,7 @@ namespace AQRLiteHelper.Bridge
             CancellationToken cancellationToken,
             Action<long, long>? progress)
         {
+            NetworkPreference.PreferIPv4(uri);
             Main.Mod?.Logger.Log($"单线程下载：{uri.Host}，等待响应头（30 秒）。");
             using var headers = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             headers.CancelAfter(TimeSpan.FromSeconds(30));
