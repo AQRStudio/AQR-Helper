@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Reflection;
+using System.Threading;
 
 namespace AQRLiteHelper.Bridge
 {
@@ -35,7 +37,8 @@ namespace AQRLiteHelper.Bridge
         /// Extracts the download if it is an archive and returns its .adofai files,
         /// best guess first (see <see cref="RankCandidates"/>).
         /// </summary>
-        public static (bool Success, IReadOnlyList<LevelCandidate> Candidates, string Message) ExtractLevel(string downloadedPath)
+        public static (bool Success, IReadOnlyList<LevelCandidate> Candidates, string Message) ExtractLevel(
+            string downloadedPath, Action<long, long>? progress = null)
         {
             if (!IsZipArchive(downloadedPath))
             {
@@ -44,18 +47,30 @@ namespace AQRLiteHelper.Bridge
             }
 
             // "X.zip" extracts to "X"; the old "X.zip.extracted" wasted 14 characters of path.
-            var directory = Path.Combine(
-                Path.GetDirectoryName(downloadedPath) ?? string.Empty,
-                Path.GetFileNameWithoutExtension(downloadedPath));
+            var parent = Path.GetDirectoryName(downloadedPath) ?? string.Empty;
+            var name = Path.GetFileNameWithoutExtension(downloadedPath);
+            if (string.IsNullOrWhiteSpace(name.TrimEnd(' ', '.')))
+            {
+                return (false, Array.Empty<LevelCandidate>(), "压缩包文件名无效。");
+            }
+
+            var directory = Path.Combine(parent, name);
+            string? previous = null;
+            var created = false;
             try
             {
+                // Keep the previous level until the replacement has playable candidates.
+                // Rename it in place so extraction still uses the full path budget.
                 if (Directory.Exists(directory))
                 {
-                    Directory.Delete(directory, recursive: true);
+                    var backup = Path.Combine(parent, ".aqr-" + Path.GetRandomFileName());
+                    Directory.Move(directory, backup);
+                    previous = backup;
                 }
 
                 Directory.CreateDirectory(directory);
-                ExtractArchive(downloadedPath, directory);
+                created = true;
+                ExtractArchive(downloadedPath, directory, progress);
 
                 var root = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
                 var candidates = RankCandidates(Directory
@@ -64,14 +79,36 @@ namespace AQRLiteHelper.Bridge
                     .Select(info => new LevelCandidate(info.FullName, info.FullName.Substring(root.Length), info.Length)));
                 if (candidates.Count == 0)
                 {
-                    return (false, Array.Empty<LevelCandidate>(), "压缩包中没有找到 .adofai 谱面文件。");
+                    throw new InvalidDataException("压缩包中没有找到 .adofai 谱面文件。");
+                }
+
+                if (previous != null)
+                {
+                    TryDeleteDirectory(previous);
                 }
 
                 return (true, candidates, string.Empty);
             }
             catch (Exception ex)
             {
-                TryDeleteDirectory(directory);
+                if (created)
+                {
+                    TryDeleteDirectory(directory);
+                }
+
+                if (previous != null)
+                {
+                    try
+                    {
+                        Directory.Move(previous, directory);
+                    }
+                    catch (Exception restoreError)
+                    {
+                        Main.Mod?.Logger.Warning($"恢复原谱面目录失败：{restoreError.Message}");
+                        return (false, Array.Empty<LevelCandidate>(), $"{ex.Message} 原谱面保留在 {previous}");
+                    }
+                }
+
                 return (false, Array.Empty<LevelCandidate>(), ex.Message);
             }
         }
@@ -119,10 +156,95 @@ namespace AQRLiteHelper.Bridge
             }
         }
 
-        private static void ExtractArchive(string archivePath, string directory)
+        private delegate bool BetterZipExtract(string archivePath, string destinationDirectory,
+            CancellationToken cancellationToken, Action<long, long>? progress, Func<string[], string?[]> mapEntries);
+
+        // Resolve on each download so either mod can be enabled first, without loading another DLL.
+        private static BetterZipExtract? FindBetterZip()
+        {
+            const string apiName = "ADOFAI.EditorTweaks.BetterZip.BetterZipAPI";
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.Static;
+            try
+            {
+                foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    if (assembly.IsDynamic)
+                    {
+                        continue;
+                    }
+
+                    var api = assembly.GetType(apiName, throwOnError: false);
+                    if (api == null || !Equals(api.GetProperty("ApiVersion", flags)?.GetValue(null), 1)
+                        || !Equals(api.GetProperty("IsAvailable", flags)?.GetValue(null), true))
+                    {
+                        continue;
+                    }
+
+                    var method = api.GetMethod("TryExtract", flags, null, new[]
+                    {
+                        typeof(string), typeof(string), typeof(CancellationToken),
+                        typeof(Action<long, long>), typeof(Func<string[], string[]>)
+                    }, null);
+                    if (method != null && method.ReturnType == typeof(bool))
+                    {
+                        return (BetterZipExtract)method.CreateDelegate(typeof(BetterZipExtract));
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Main.Mod?.Logger.Warning($"无法连接 BetterZip，将使用内置解压：{ex.GetBaseException().Message}");
+            }
+
+            return null;
+        }
+
+        private static string GetDestination(string root, string entryName)
+        {
+            var destination = Path.GetFullPath(Path.Combine(root, entryName));
+            if (!destination.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException("压缩包包含不安全的文件路径。");
+            }
+
+            if (destination.Length > MaxPathLength)
+            {
+                throw new PathTooLongException(
+                    $"解压后的文件路径过长（{destination.Length} 字符，Windows 上限 {MaxPathLength}）。"
+                    + "请在 Mod 设置中把谱面保存目录换到更短的路径，例如 D:\\ADOFAI。");
+            }
+
+            return destination;
+        }
+
+        private static void ExtractArchive(string archivePath, string directory, Action<long, long>? progress)
         {
             var root = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar)
                 + Path.DirectorySeparatorChar;
+
+            string?[] MapEntries(string[] entriesToMap)
+            {
+                var mapped = StripSharedFolders(entriesToMap);
+                foreach (var name in mapped)
+                {
+                    if (name != null)
+                    {
+                        GetDestination(root, name);
+                    }
+                }
+
+                return mapped.ToArray();
+            }
+
+            // Only an unavailable provider can fall back. Extraction errors must reach
+            // ExtractLevel so it can clean up instead of retrying with different rules.
+            var extract = FindBetterZip();
+            if (extract != null && extract(archivePath, directory, CancellationToken.None, progress, MapEntries))
+            {
+                Main.Mod?.Logger.Log("已使用 BetterZip 解压谱面。");
+                return;
+            }
+
             var names = ZipEntryNames.Read(archivePath);
             using var archive = ZipFile.OpenRead(archivePath);
             var entries = archive.Entries;
@@ -143,18 +265,7 @@ namespace AQRLiteHelper.Bridge
                     continue;
                 }
 
-                var destination = Path.GetFullPath(Path.Combine(directory, entryName));
-                if (!destination.StartsWith(root, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new InvalidDataException("压缩包包含不安全的文件路径。");
-                }
-
-                if (destination.Length > MaxPathLength)
-                {
-                    throw new PathTooLongException(
-                        $"解压后的文件路径过长（{destination.Length} 字符，Windows 上限 {MaxPathLength}）。"
-                        + "请在 Mod 设置中把谱面保存目录换到更短的路径，例如 D:\\ADOFAI。");
-                }
+                var destination = GetDestination(root, entryName);
 
                 if (entryName.EndsWith("/", StringComparison.Ordinal))
                 {

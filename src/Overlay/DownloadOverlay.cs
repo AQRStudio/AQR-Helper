@@ -110,6 +110,11 @@ namespace AQRLiteHelper.Overlay
 
             if (newRequest || snapshot.Phase != _snapshot.Phase)
             {
+                if (snapshot.Phase == OverlayPhase.Extracting)
+                {
+                    _displayedProgress = 0f;
+                }
+
                 _phaseStartedAt = now;
                 _hideAt = snapshot.Phase == OverlayPhase.Opened ? now + OpenedHideDelay
                     : snapshot.Phase == OverlayPhase.Error ? now + ErrorHideDelay
@@ -185,11 +190,6 @@ namespace AQRLiteHelper.Overlay
                         _status.text += $"  ·  {FormatSize((long)_bytesPerSecond)}/s";
                     }
 
-                    if (s.Total > 0L)
-                    {
-                        _percent.text = $"{Math.Min(100L, s.Loaded * 100L / s.Total)}%";
-                    }
-
                     break;
                 case OverlayPhase.Extracting:
                     // Also says whether a local copy is being reused instead of downloaded.
@@ -210,6 +210,11 @@ namespace AQRLiteHelper.Overlay
                 default:
                     _status.text = string.IsNullOrEmpty(s.Message) ? "正在准备下载…" : s.Message;
                     break;
+            }
+
+            if ((s.Phase == OverlayPhase.Downloading || s.Phase == OverlayPhase.Extracting) && s.Total > 0L)
+            {
+                _percent.text = $"{Math.Min(100L, s.Loaded * 100L / s.Total)}%";
             }
 
             _percent.color = _status.color;
@@ -258,10 +263,10 @@ namespace AQRLiteHelper.Overlay
         private void UpdateProgressBar()
         {
             var s = _snapshot;
+            var showProgress = s.Phase == OverlayPhase.Downloading || s.Phase == OverlayPhase.Extracting;
             var indeterminate = s.Phase == OverlayPhase.Preparing
-                || s.Phase == OverlayPhase.Extracting
                 || s.Phase == OverlayPhase.Opening
-                || (s.Phase == OverlayPhase.Downloading && s.Total <= 0L);
+                || (showProgress && s.Total <= 0L);
 
             _fillImage.color = s.Phase == OverlayPhase.Opened ? SuccessColor
                 : s.Phase == OverlayPhase.Error ? ErrorColor
@@ -274,10 +279,12 @@ namespace AQRLiteHelper.Overlay
                 return;
             }
 
-            var target = s.Phase == OverlayPhase.Downloading
+            var target = showProgress
                 ? Mathf.Clamp01((float)((double)s.Loaded / s.Total))
                 : s.Phase == OverlayPhase.Error ? _displayedProgress : 1f;
-            _displayedProgress = Mathf.MoveTowards(_displayedProgress, target, Time.unscaledDeltaTime * 2.5f);
+            _displayedProgress = s.Phase == OverlayPhase.Extracting
+                ? target
+                : Mathf.MoveTowards(_displayedProgress, target, Time.unscaledDeltaTime * 2.5f);
             SetFill(0f, _displayedProgress);
         }
 
