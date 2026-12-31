@@ -11,15 +11,17 @@ namespace AQRLiteHelper.Bridge
     /// <summary>Identity of a remote file: its ETag (content fingerprint) and size.</summary>
     internal sealed class RemoteFileInfo
     {
-        public RemoteFileInfo(string eTag, long size)
+        public RemoteFileInfo(string eTag, long size, Uri? rangeTarget = null)
         {
             ETag = eTag;
             Size = size;
+            RangeTarget = rangeTarget;
         }
 
         public string ETag { get; }
 
         public long Size { get; }
+        public Uri? RangeTarget { get; }
     }
 
     internal static class AssetDownloader
@@ -41,7 +43,8 @@ namespace AQRLiteHelper.Bridge
             string fileName,
             int connections,
             CancellationToken cancellationToken,
-            Action<long, long>? progress = null)
+            Action<long, long>? progress = null,
+            RemoteFileInfo? probe = null)
         {
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
             {
@@ -62,7 +65,7 @@ namespace AQRLiteHelper.Bridge
                     try
                     {
                         completed = await SegmentedDownloader.TryDownloadAsync(
-                            Client, uri, temporaryPath, connections, cancellationToken, progress).ConfigureAwait(false);
+                            Client, uri, temporaryPath, connections, cancellationToken, progress, probe).ConfigureAwait(false);
                     }
                     catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
                     {
@@ -84,6 +87,11 @@ namespace AQRLiteHelper.Bridge
                 File.Move(temporaryPath, targetPath);
                 return (true, targetPath, string.Empty);
             }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                TryDelete(temporaryPath);
+                return (false, string.Empty, "等待文件服务器响应超时，请稍后重试。");
+            }
             catch (Exception ex)
             {
                 TryDelete(temporaryPath);
@@ -103,12 +111,22 @@ namespace AQRLiteHelper.Bridge
                 return null;
             }
 
+            return await ProbeAsync(Client, uri, cancellationToken).ConfigureAwait(false);
+        }
+
+        internal static async Task<RemoteFileInfo?> ProbeAsync(HttpClient client, Uri uri, CancellationToken cancellationToken)
+        {
+            NetworkPreference.PreferIPv4(uri);
+            Main.Mod?.Logger.Log($"下载探测：{uri.Host}，等待文件服务器响应（10 秒）。");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(ProbeTimeout);
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             request.Headers.Range = new RangeHeaderValue(0, 0);
-            using var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
                 .ConfigureAwait(false);
+            var target = response.RequestMessage?.RequestUri ?? uri;
+            NetworkPreference.PreferIPv4(target);
+            Main.Mod?.Logger.Log($"下载探测：{target.Host} 返回 HTTP {(int)response.StatusCode}。");
             if (!response.IsSuccessStatusCode)
             {
                 return null;
@@ -117,7 +135,10 @@ namespace AQRLiteHelper.Bridge
             var size = response.StatusCode == HttpStatusCode.PartialContent
                 ? response.Content.Headers.ContentRange?.Length ?? -1L
                 : response.Content.Headers.ContentLength ?? -1L;
-            return new RemoteFileInfo(response.Headers.ETag?.Tag ?? string.Empty, size);
+            var range = response.Content.Headers.ContentRange;
+            var supportsRanges = response.StatusCode == HttpStatusCode.PartialContent && size > 0
+                && range?.From == 0 && range.To == 0 && target.Scheme == Uri.UriSchemeHttps;
+            return new RemoteFileInfo(response.Headers.ETag?.Tag ?? string.Empty, size, supportsRanges ? target : null);
         }
 
         private static async Task SingleDownloadAsync(
@@ -126,8 +147,14 @@ namespace AQRLiteHelper.Bridge
             CancellationToken cancellationToken,
             Action<long, long>? progress)
         {
-            using var response = await Client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            NetworkPreference.PreferIPv4(uri);
+            Main.Mod?.Logger.Log($"单线程下载：{uri.Host}，等待响应头（30 秒）。");
+            using var headers = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            headers.CancelAfter(TimeSpan.FromSeconds(30));
+            using var response = await Client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, headers.Token)
                 .ConfigureAwait(false);
+            headers.CancelAfter(Timeout.Infinite);
+            Main.Mod?.Logger.Log($"单线程下载：收到 HTTP {(int)response.StatusCode}。");
             response.EnsureSuccessStatusCode();
             var totalBytes = response.Content.Headers.ContentLength ?? -1L;
             progress?.Invoke(0L, totalBytes);
@@ -137,7 +164,7 @@ namespace AQRLiteHelper.Bridge
             var buffer = new byte[BufferSize];
             long receivedBytes = 0;
             int bytesRead;
-            while ((bytesRead = await input.ReadAsync(buffer, 0, buffer.Length, cancellationToken)
+            while ((bytesRead = await SegmentedDownloader.ReadWithStallTimeoutAsync(input, buffer, response, cancellationToken)
                        .ConfigureAwait(false)) > 0)
             {
                 await output.WriteAsync(buffer, 0, bytesRead, cancellationToken).ConfigureAwait(false);
@@ -145,6 +172,8 @@ namespace AQRLiteHelper.Bridge
                 progress?.Invoke(receivedBytes, totalBytes);
             }
 
+            if (totalBytes >= 0 && receivedBytes != totalBytes)
+                throw new IOException("谱面文件下载不完整。");
             progress?.Invoke(receivedBytes, totalBytes);
         }
 

@@ -97,11 +97,12 @@ namespace AQRLiteHelper.Bridge
 
         private void ListenLoop()
         {
-            while (_running && _listener != null && _listener.IsListening)
+            var listener = _listener;
+            while (_running && listener != null && listener.IsListening)
             {
                 try
                 {
-                    var context = _listener.GetContext();
+                    var context = listener.GetContext();
                     Task.Run(() => HandleRequest(context));
                 }
                 catch (HttpListenerException)
@@ -110,6 +111,11 @@ namespace AQRLiteHelper.Bridge
                     {
                         break;
                     }
+                }
+                catch (ThreadAbortException)
+                {
+                    // Mono can abort background listeners during domain shutdown.
+                    throw;
                 }
                 catch (ObjectDisposedException)
                 {

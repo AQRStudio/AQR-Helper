@@ -34,6 +34,7 @@ namespace AQRLiteHelper
             {
                 modEntry.Logger.Log("Mod enabled / Mod 已启用");
                 StartBridge();
+                UnityEngine.Application.quitting += StopBridge;
                 DownloadOverlay.Install();
                 GameInputGuard.Install(modEntry.Info.Id);
             }
@@ -70,6 +71,7 @@ namespace AQRLiteHelper
 
         private static void StopBridge()
         {
+            UnityEngine.Application.quitting -= StopBridge;
             if (_bridgeServer == null)
             {
                 return;

@@ -39,16 +39,19 @@ namespace AQRLiteHelper.Bridge
             string path,
             int connections,
             CancellationToken cancellationToken,
-            Action<long, long>? progress)
+            Action<long, long>? progress,
+            RemoteFileInfo? probe = null)
         {
-            var probe = await ProbeAsync(client, uri, cancellationToken).ConfigureAwait(false);
-            if (probe == null)
+            probe ??= await AssetDownloader.ProbeAsync(client, uri, cancellationToken).ConfigureAwait(false);
+            if (probe?.RangeTarget == null)
             {
                 Main.Mod?.Logger.Log("下载服务器不支持分段请求，使用单线程下载。");
                 return false;
             }
 
-            var (target, totalBytes) = probe.Value;
+            var target = probe.RangeTarget;
+            var totalBytes = probe.Size;
+            NetworkPreference.PreferIPv4(target);
             if (totalBytes < ChunkBytes)
             {
                 return false;
@@ -74,29 +77,6 @@ namespace AQRLiteHelper.Bridge
             cancellationToken.ThrowIfCancellationRequested();
             scheduler.ThrowIfFailed();
             return true;
-        }
-
-        /// <summary>
-        /// Requests the first byte to learn the total size and whether ranges work.
-        /// Also returns the URL after redirects (r2 → aqr-file), so each segment
-        /// skips the redirect round trip.
-        /// </summary>
-        private static async Task<(Uri Target, long TotalBytes)?> ProbeAsync(
-            HttpClient client,
-            Uri uri,
-            CancellationToken cancellationToken)
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-            request.Headers.Range = new RangeHeaderValue(0, 0);
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-                .ConfigureAwait(false);
-            var length = response.Content.Headers.ContentRange?.Length;
-            if (response.StatusCode != HttpStatusCode.PartialContent || length == null)
-            {
-                return null;
-            }
-
-            return (response.RequestMessage?.RequestUri ?? uri, length.Value);
         }
 
         private static async Task RunWorkerAsync(
@@ -224,7 +204,7 @@ namespace AQRLiteHelper.Bridge
         /// Network streams do not reliably honour cancellation under Mono, so a read
         /// that delivers nothing for <see cref="StallTimeout"/> aborts the response.
         /// </summary>
-        private static async Task<int> ReadWithStallTimeoutAsync(
+        internal static async Task<int> ReadWithStallTimeoutAsync(
             Stream input,
             byte[] buffer,
             HttpResponseMessage response,
